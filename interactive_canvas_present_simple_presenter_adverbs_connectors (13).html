@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Present Simple Coach · Tiempo real (modo seguro)</title>
+<style>
+  :root{--bg:#0f172a;--panel:#0b1227;--muted:#94a3b8;--text:#e5e7eb;--ok:#34d399;--warn:#fbbf24;--bad:#f87171;--line:#203055}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0f172a;color:var(--text);font:15px/1.45 system-ui,Segoe UI,Roboto,Arial}
+  header{display:flex;gap:12px;align-items:center;padding:12px 16px;background:#0b1227;border-bottom:1px solid #162347;position:sticky;top:0;z-index:10}
+  header h1{margin:0;font-size:16px}
+  .wrap{display:grid;grid-template-columns:1fr 380px;gap:16px;padding:16px}
+  .card{background:#0b132a;border:1px solid var(--line);border-radius:12px;padding:12px}
+  textarea{width:100%;min-height:340px;background:#0a0e1f;color:#e5e7eb;border:1px solid var(--line);border-radius:10px;padding:12px;resize:vertical;outline:none}
+  .row{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{background:#0f1b3a;color:#e2e8f0;border:1px solid #243354;padding:6px 10px;border-radius:10px;cursor:pointer}
+  .badge{border:1px solid #25325e;padding:6px 8px;border-radius:999px;font-size:12px;color:#cbd5e1}
+  .meter{height:10px;background:#0b1227;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+  .meter>span{display:block;height:100%;background:linear-gradient(90deg,#f87171,#fbbf24,#34d399);width:0%}
+  .hint{color:var(--muted);font-size:12px}
+  .ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad)}
+  ul{margin:6px 0 0 18px}
+  canvas{background:#0a0e1f;border:1px solid var(--line);border-radius:10px;width:100%;aspect-ratio:16/9}
+  /* lista de sugerencias */
+  .sug-list{display:grid;gap:8px;max-height:260px;overflow:auto;padding-right:4px}
+  .sug-item{border:1px solid var(--line);border-radius:10px;padding:8px;background:#0a1126}
+  .sug-head{display:flex;align-items:center;gap:8px}
+  .sug-idx{font-weight:700;opacity:.8}
+  .sug-apply{margin-left:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>Present Simple Coach · Tiempo real</h1>
+  <span class="hint">Análisis gramatical, cohesión y sentido mientras escribes</span>
+</header>
+<div class="wrap">
+  <section class="card">
+    <div class="row" style="margin-bottom:8px">
+      <span id="statusUsage" class="badge">0 adverbios · 0 conectores</span>
+      <span id="statusTense" class="badge">Tiempos: —</span>
+      <span id="statusCount" class="badge">Oraciones: 0/15</span>
+    </div>
+    <textarea id="editor" placeholder="Escribe tu rutina con FIRST/NEXT/THEN… y adverbios ALWAYS–NEVER."></textarea>
+    <div style="display:grid;gap:10px;margin-top:10px">
+      <div><strong>Nota: <span id="gradeValue">1.0</span>/5.0</strong><div class="meter"><span id="gradeMeter"></span></div></div>
+      <div id="gateMsg" class="badge">Faltan mínimos</div>
+      <div class="card" style="padding:8px">
+        <div class="row" style="align-items:center"><strong>Profesor IA</strong><span id="coachSummary" class="hint"></span></div>
+        <div id="sugList" class="sug-list"></div>
+      </div>
+    </div>
+  </section>
+  <aside class="card">
+    <h3 style="margin-top:0">Sugerencias rápidas</h3>
+    <div class="hint">Adverbios de frecuencia</div>
+    <div class="row" id="adv"></div>
+    <div class="hint" style="margin-top:8px">Conectores</div>
+    <div class="row" id="conn"></div>
+    <div class="hint" style="margin-top:8px">Verbos (Presente Simple)</div>
+    <div class="row" id="verbs"></div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+    <canvas id="stage" width="1280" height="720"></canvas>
+    <div class="row" style="margin-top:8px">
+      <button id="render" class="chip">Renderizar</button>
+      <button id="download" class="chip">Descargar PNG</button>
+    </div>
+    <p class="hint">Exportación disponible al cumplir: ≥15 oraciones · ≥5 adverbios · ≥6 conectores.</p>
+
+    <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+    <div class="row"><button id="runTests" class="chip">Run tests</button><span id="testsSummary" class="badge">—</span></div>
+    <div id="testsOutput" class="hint"></div>
+  </aside>
+</div>
+<script>(function(){'use strict';
+// ===== Datos =====
+var ADVERBS=["never","rarely","sometime","often","usually","always"];
+var CONNECTORS=["first","next","before","also","then","after","because","finally"];
+var VERBS=["wake up","have","eat","drink","study","work","play","go","take","watch","read","cook","clean","listen","call","text","check","review","walk","run"];
+var IRREG={'went':'go','did':'do','had':'have','was':'am','were':'are','saw':'see','took':'take','made':'make','came':'come','gave':'give','found':'find','thought':'think','looked':'look','wanted':'want','used':'use','worked':'work','called':'call','tried':'try','asked':'ask','needed':'need','felt':'feel','left':'leave','put':'put','helped':'help','talked':'talk','wrote':'write','ran':'run','ate':'eat','drank':'drink','slept':'sleep','studied':'study','played':'play','walked':'walk','watched':'watch'};
+
+// ===== Utils =====
+function $(s){return document.querySelector(s)}
+function ensurePeriod(s){s=s.trim();return /[.!?]$/.test(s)?s:s+'.'}
+function capitalize(s){return s? s.charAt(0).toUpperCase()+s.slice(1):s}
+function debounce(fn,ms){var t;return function(){clearTimeout(t);var a=arguments;t=setTimeout(function(){fn.apply(null,a)},ms)}}
+
+function split(text){var s=(text||'').replace(/[!?]/g,'.');return s.split('.').map(function(x){return x.trim()}).filter(Boolean)}
+function countUsage(text){var low=(text||'').toLowerCase();var adv=0,con=0;ADVERBS.forEach(function(a){adv+=(low.match(new RegExp('\\b'+a+'\\b','g'))||[]).length});CONNECTORS.forEach(function(c){con+=(low.match(new RegExp('\\b'+c+'\\b','g'))||[]).length});$('#statusUsage').textContent=adv+' adverbios · '+con+' conectores';return {advCount:adv,connCount:con}}
+function detectTense(s){var l=(s||'').toLowerCase();var r=[];if(/\b(was|were|did|had|went|saw|took|made|came|gave|found|thought|looked|wanted|used|worked|called|tried|asked|needed|felt|left|put|wrote|ran|ate|drank|slept|studied|played|walked|watched)\b/.test(l))r.push('past');if(/\bwill\b|\bgoing to\b/.test(l))r.push('future');if(/\b(am|are|is)\s+\w+ing\b/i.test(l))r.push('prog');return r}
+function thirdFix(v){var map={have:'has',do:'does',go:'goes'};if(map[v])return map[v];if(/[^aeiou]y$/.test(v))return v.slice(0,-1)+'ies';if(/(s|sh|ch|x|z)$/.test(v))return v+'es';if(/s$/.test(v))return v;return v+'s'}
+function agrIssue(s){var m=/^\s*(He|She|It)\s+([a-z]+)\b/i.exec(s||'');if(m){var v=m[2].toLowerCase();if(!/(has|does|goes|[a-z]+s)\b/.test((s||'').split(/\s+/).slice(1,3).join(' ')))return {type:'3sg',fix:(s||'').replace(new RegExp(m[2],'i'), thirdFix(v))}}var m2=/^\s*(I|You|We|They)\s+([a-z]+s)\b/i.exec(s||'');if(m2){return {type:'non3sg',fix:(s||'').replace(new RegExp(m2[2],'i'), m2[2].slice(0,-1))}}return null}
+
+// Verb presence (coherencia: que tenga verbo)
+var PRESENT_FORMS=(function(){var set={'am':1,'is':1,'are':1,'do':1,'does':1,'have':1,'has':1};VERBS.forEach(function(v){var base=v.split(' ')[0];set[base]=1;set[thirdFix(base)]=1});return Object.keys(set)})();
+function hasVerb(s){var tokens=(s||'').toLowerCase().match(/[a-z]+/g)||[];for(var i=0;i<tokens.length;i++){if(PRESENT_FORMS.indexOf(tokens[i])!==-1) return true}return false}
+function hasSubject(s){return /^\s*(I|You|We|They|He|She|It)\b/i.test(s||'') || /^\s*(My|The|A|In|On|At)\b/i.test(s||'')}
+function connectorAtStart(s){for(var i=0;i<CONNECTORS.length;i++){if(new RegExp('^'+CONNECTORS[i]+'\\b','i').test(s||'')) return CONNECTORS[i]}return null}
+
+// Coherencia y cohesión
+function coherenceIssues(s,i,total){var issues=[]; if(!hasSubject(s)) issues.push('Falta sujeto explícito al inicio'); if(!hasVerb(s)) issues.push('Falta verbo en Presente Simple'); var c=connectorAtStart(s); if(i>0 && !c) issues.push('Añade un conector al inicio (Then, After, Because, …)'); if(/^\s*because\b/i.test(s) && s.split(/\s+/).length<6) issues.push('Because: desarrolla causa + acción'); if(/^\s*finally\b/i.test(s) && i<total-2) issues.push('“Finally” se reserva para el cierre'); return issues}
+
+function exampleRewrite(s){ // ejemplo guiado
+  var t=s.trim(); if(!/[.!?]$/.test(t)) t=t+'.'; if(!/^[A-Z]/.test(t)) t=capitalize(t); var a=agrIssue(t); if(a) t=ensurePeriod(a.fix); var tens=detectTense(t); if(tens.length){ t=t.toLowerCase().replace(/\bwill\b|\bgoing to\b/g,'').replace(/\b(am|are|is)\s+(\w+?)ing\b/g,function(_,a,b){return b}); t=capitalize(t); t=ensurePeriod(t);} if(!connectorAtStart(t)) t='Then, '+t.charAt(0).toLowerCase()+t.slice(1); return ensurePeriod(t)}
+
+function evaluateSentence(s,i,total){ var issues=[]; var sev='good';
+  if(!/^[A-Z]/.test(s)) issues.push('Capitaliza la primera letra');
+  if(!/[.!?]$/.test(s)) issues.push('Agrega punto final');
+  var a=agrIssue(s); if(a) issues.push('Concordancia (he/she/it → -s)');
+  var t=detectTense(s); if(t.length) issues.push('Usa Presente Simple (evita pasado/futuro/progresivo)');
+  var coh=coherenceIssues(s,i,total); issues=issues.concat(coh);
+  sev = (t.length||a||issues.length>0)? ( (t.length||a)? 'bad':'warn' ) : 'good';
+  return {text:s, sev:sev, issues:issues, example: exampleRewrite(s)}
+}
+
+function cohesionScore(sent){var ok=0;for(var i=1;i<sent.length;i++){if(connectorAtStart(sent[i])) ok++}return sent.length>1? ok/(sent.length-1):0}
+
+function analyzeAll(text){var sents=split(text); var all=[]; for(var i=0;i<sents.length;i++){ all.push(evaluateSentence(sents[i], i, sents.length)); } return all}
+
+function gradeAll(text){var s=split(text);var usage=countUsage(text); if(s.length===0){return {grade:1.0,total:0,sentences:0,advCount:usage.advCount,connCount:usage.connCount}} var qty=Math.min(1,s.length/15);var tensePen=s.reduce(function(p,x){return p+(detectTense(x).length?1:0)},0);var tenseScore=Math.max(0,1-tensePen/Math.max(1,s.length));var gramPen=s.reduce(function(p,x){var e=evaluateSentence(x,0,s.length);return p+(e.issues.length?1:0)},0);var gramScore=Math.max(0,1-gramPen/Math.max(1,s.length));var advScore=Math.min(1, usage.advCount/5);var connScore=Math.min(1, usage.connCount/6);var coh=cohesionScore(s);var total=0.20*qty+0.25*tenseScore+0.20*gramScore+0.15*advScore+0.15*connScore+0.05*coh;var g=+(1.0+total*4).toFixed(1);return {grade:g,total:total,sentences:s.length,advCount:usage.advCount,connCount:usage.connCount}}
+
+// ===== UI =====
+function insert(text){var ta=$('#editor');var s=ta.selectionStart;var e=ta.selectionEnd;var before=ta.value.slice(0,s);var after=ta.value.slice(e);ta.value=before+text+after;var pos=s+text.length;ta.selectionStart=ta.selectionEnd=pos;ta.focus();onInputImmediate()}
+function renderChips(){var a=$('#adv'),c=$('#conn'),v=$('#verbs');ADVERBS.forEach(function(x){var b=document.createElement('button');b.className='chip';b.textContent=x;b.onclick=function(){insert(' '+x+' ')};a.appendChild(b)});CONNECTORS.forEach(function(x){var b=document.createElement('button');b.className='chip';b.textContent=x;b.onclick=function(){insert(' '+x+', ')};c.appendChild(b)});VERBS.forEach(function(x){var b=document.createElement('button');b.className='chip';b.textContent=x;b.onclick=function(){insert(' '+x+' ')};v.appendChild(b)})}
+
+function renderSuggestions(list){var host=$('#sugList'); if(!host) return; if(!list.length){ host.innerHTML='<span class="hint">Empieza a escribir. Te muestro si vas bien (✅), dudoso (⚠️) o desvío (❌).</span>'; return }
+  var html='';
+  for(var i=0;i<list.length;i++){
+    var it=list[i]; var icon= it.sev==='good'?'✅':'⚠️'; if(it.sev==='bad') icon='❌';
+    var issues = it.issues.length? ('<ul><li>'+it.issues.join('</li><li>')+'</li></ul>') : '<div class="hint">Bien: conector/forma coherente</div>';
+    html += '<div class="sug-item">'
+          +   '<div class="sug-head"><span class="sug-idx">('+ (i+1) +')</span> '
+          +   '<span>'+icon+' '+ (it.sev==='good'?'Oración correcta':'Necesita revisión') +'</span>'
+          +   '<button class="chip sug-apply" data-idx="'+i+'">Aplicar corrección</button></div>'
+          +   '<div class="hint" style="margin:4px 0">"'+ it.text +'"</div>'
+          +   issues
+          +   (it.sev!=='good'? '<div class="hint">Ejemplo: “'+ it.example +'”</div>':'' )
+          + '</div>';
+  }
+  host.innerHTML=html;
+  // wire buttons
+  var btns=host.querySelectorAll('.sug-apply');
+  for(var j=0;j<btns.length;j++){
+    btns[j].onclick=function(ev){ var idx=parseInt(this.getAttribute('data-idx')); applyFixAt(idx); };
+  }
+}
+
+function applyFixAt(idx){ var s=split($('#editor').value); if(idx<0||idx>=s.length) return; var it=evaluateSentence(s[idx], idx, s.length); s[idx]=it.example; $('#editor').value = (s.join('. ')+'.').replace('..','.'); onInputImmediate(); }
+
+function updateCoachSummary(list){ var bad=0,warn=0; for(var i=0;i<list.length;i++){ if(list[i].sev==='bad') bad++; else if(list[i].sev==='warn') warn++; }
+  var txt = (bad+warn)===0? '¡Muy bien! Todas las oraciones están en Presente Simple y con buena forma.' : (bad>0? (bad+' desvío(s), '+warn+' dudosa(s)') : (warn+' dudosa(s)'));
+  $('#coachSummary').textContent=' '+txt;
+}
+
+function onInputCore(){ var txt=$('#editor').value; var list=analyzeAll(txt); renderSuggestions(list); updateCoachSummary(list); var info=gradeAll(txt); $('#gradeValue').textContent=info.grade.toFixed(1); $('#gradeMeter').style.width=Math.round(info.total*100)+'%'; $('#statusCount').textContent='Oraciones: '+info.sentences+'/15'; var gate=(info.sentences>=15 && info.advCount>=5 && info.connCount>=6); $('#gateMsg').textContent = gate? 'Mínimos OK':'Faltan mínimos'; $('#render').disabled=!gate; $('#download').disabled=!gate; var hasTense=split(txt).some(function(s){return detectTense(s).length}); $('#statusTense').textContent = 'Tiempos: ' + (hasTense? 'Problemas':'OK'); countUsage(txt); }
+var onInputImmediate = onInputCore; // sin debounce para tiempo real
+var onInput = debounce(onInputCore, 60);
+
+// ===== Canvas =====
+var stage=$('#stage'); var ctx=stage.getContext('2d');
+function draw(){ var title='My Daily Routine'; var script=$('#editor').value; ctx.clearRect(0,0,stage.width,stage.height); var g=ctx.createLinearGradient(0,0,0,stage.height); g.addColorStop(0,'#0b1024'); g.addColorStop(.5,'#111b3d'); g.addColorStop(1,'#0a0f22'); ctx.fillStyle=g; ctx.fillRect(0,0,stage.width,stage.height); ctx.font='bold 44px Segoe UI, Arial'; ctx.fillStyle='#e5e7eb'; ctx.fillText(title,56,90); ctx.font='16px Segoe UI, Arial'; ctx.fillStyle='#a5b4fc'; ctx.fillText('Present Simple · Adverbs & Connectors',56,120); var bullets=split(script).map(function(s){return '• '+s}); ctx.font='18px Segoe UI, Arial'; ctx.fillStyle='#dbeafe'; var x=56,y=160,w=stage.width-112,lh=28; bullets.forEach(function(line){ var words=line.split(' '),ln=''; words.forEach(function(wd){ var test=ln+wd+' '; if(ctx.measureText(test).width>w){ ctx.fillText(ln,x,y); ln=wd+' '; y+=lh; } else { ln=test; } }); ctx.fillText(ln,x,y); y+=lh; }); }
+$('#render').onclick=function(){ draw() }
+$('#download').onclick=function(){ draw(); var url=stage.toDataURL('image/png'); var a=document.createElement('a'); a.href=url; a.download='present-simple-slide.png'; a.click(); }
+
+// ===== Tests =====
+function runTests(){ var out=$('#testsOutput'); var sum=$('#testsSummary'); var R=[]; function t(n,f){ try{ R.push([n, !!f()]); }catch(e){ R.push([n,false,e]); } }
+  t('split() separa 3', function(){ return split('First. Next! Finally?').length===3 });
+  t('detectTense() marca pasado', function(){ return detectTense('I went home.').indexOf('past')!==-1 });
+  t('agrIssue() detecta falta -s', function(){ return !!agrIssue('He go to school.') });
+  t('hasVerb() detecta verbo', function(){ return hasVerb('I study English.') });
+  t('coherenceIssues() pide conector desde 2ª', function(){ return coherenceIssues('I study.',1,3).join(' ').indexOf('conector')!==-1 });
+  t('gradeAll() en rango 1–5', function(){ var g=gradeAll('First, I study. Then, I play. Also, I read.').grade; return g>=1.0 && g<=5.0 });
+  t('análisis tiempo real', function(){ var ta=$('#editor'); var init=analyzeAll(ta.value).length; ta.value += ' Next, I read.'; onInputImmediate(); return analyzeAll(ta.value).length>init; });
+  var pass=R.filter(function(x){return x[1]}).length; sum.textContent=pass+'/'+R.length+' tests'; out.innerHTML=R.map(function(x){ return (x[1]?'✓':'✗')+' '+x[0] + (x[2]? ' – '+x[2].message:'') }).join('<br>'); }
+$('#runTests').onclick=runTests;
+
+// ===== Init =====
+renderChips();
+$('#editor').addEventListener('input', onInputImmediate); // tiempo real
+$('#editor').addEventListener('keyup', onInputImmediate);
+$('#editor').addEventListener('paste', function(e){ e.preventDefault(); alert('Pegar está bloqueado. Escribe con tus propias palabras.'); });
+$('#editor').value='First, I wake up at 6:00 a.m. Next, I usually have breakfast. Then, I take the bus to campus because it is fast. After classes, I do my homework. Before dinner, I review my notes. I also play the guitar. Finally, I go to sleep.';
+onInputImmediate();
+})();</script>
+</body>
+</html>
